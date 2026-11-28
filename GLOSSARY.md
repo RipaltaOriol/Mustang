@@ -87,3 +87,50 @@ _Avoid_: Net Issuance
 **Percentage Shares Issued**:
 The change in the Company Share Count over the Lookback as a fraction of the earlier Company Share Count. It is a Signal, and a negative value means a net buyback.
 _Avoid_: Net Issuance, dilution, share change
+
+### Backtest
+
+**Backtest**:
+A simulation of how Portfolios built from a Signal would have performed, trading on the dates and at the prices that were really available.
+_Avoid_: Simulation run, strategy test
+
+**Score**:
+A Signal's value turned so that a higher Score means the Signal expects a higher return. A Backtest reads Scores, never the Signal itself.
+_Avoid_: Alpha, forecast, rank
+
+**Portfolio**:
+A set of holdings in Companies, set on each Trade Date from Scores and left to drift with returns until the next.
+_Avoid_: Strategy, book
+
+**Quantile Portfolio**:
+A Portfolio of the Constituents whose Score falls in one quantile on a Rebalance Date.
+_Avoid_: Bucket, decile portfolio, tranche
+
+**Long-Short Portfolio**:
+A Portfolio that is long one Quantile Portfolio and short another.
+_Avoid_: Spread portfolio, hedge portfolio
+
+**Trade Date**:
+The trading day on which a Portfolio trades to its new holdings: a set number of trading days after the Rebalance Date, at that day's close.
+_Avoid_: Execution date, fill date
+
+**Holding Period**:
+The span from one Trade Date to the next, over which a Portfolio's holdings drift with returns.
+_Avoid_: Rebalance period, horizon
+
+**Turnover**:
+The value traded on a Trade Date to move from the drifted holdings to the new ones, as a fraction of the Portfolio's value.
+
+**Bankruptcy Haircut**:
+The fraction of a bankrupt Company's last price that a holder is assumed to lose at its Exit, because that price is often above what holders really received.
+_Avoid_: Delisting return
+
+**Gross Return**:
+A Portfolio's return before trading costs and borrow fees.
+
+**Net Return**:
+A Portfolio's return after trading costs and borrow fees.
+
+**Benchmark**:
+An external return series that a Portfolio's returns are compared against.
+_Avoid_: Index, market
