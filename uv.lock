@@ -1087,6 +1087,7 @@ name = "outstanding-shares-x-section"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "python-dotenv" },
@@ -1096,12 +1097,12 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ipykernel" },
-    { name = "matplotlib" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.10,<4" },
     { name = "pandas", specifier = ">=2.3,<3" },
     { name = "pyarrow", specifier = ">=26,<27" },
     { name = "python-dotenv", specifier = ">=1,<2" },
@@ -1111,7 +1112,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ipykernel", specifier = ">=7.4.0" },
-    { name = "matplotlib", specifier = ">=3.10,<4" },
     { name = "pytest", specifier = ">=9.2.0" },
 ]
 
