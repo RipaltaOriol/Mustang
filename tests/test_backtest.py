@@ -9,6 +9,7 @@ from src.backtest import (
     BacktestConfig,
     BacktestInputError,
     check_backtest,
+    lag_sensitivity,
     run_backtest,
     write_backtest,
 )
@@ -17,7 +18,7 @@ from src.backtest.portfolios import quantile_of
 
 DAYS = pd.bdate_range("2021-01-04", periods=6)
 D0, D1, D2, D3, D4, D5 = DAYS
-FREE = BacktestConfig(quantiles=2, cost_bps=0, min_cost_usd=0, borrow_bps=0)
+FREE = BacktestConfig(execution_lag_days=1, quantiles=2, cost_bps=0, min_cost_usd=0, borrow_bps=0)
 
 RETURNS = {
     1: [np.nan, 0, 0, 0, 0, 0.2],
@@ -182,18 +183,18 @@ def test_market_cap_weights_use_the_rebalance_date_cap():
 
 
 def test_trading_costs_take_the_larger_of_the_bps_charge_and_the_minimum():
-    result = run_backtest(SCORES, market(), BacktestConfig(quantiles=2, borrow_bps=0))
+    result = run_backtest(SCORES, market(), BacktestConfig(execution_lag_days=1, quantiles=2, borrow_bps=0))
     first = result.trades[(result.trades["portfolio"] == "Q2") & (result.trades["trade_date"] == D1)]
 
     assert first["cost"].tolist() == [pytest.approx(2.5), pytest.approx(2.5)]
     assert value_on(result, "Q2", D1, "net") == pytest.approx(10000 - 5)
 
-    tiny = run_backtest(SCORES, market(), BacktestConfig(quantiles=2, borrow_bps=0, initial_capital=100))
+    tiny = run_backtest(SCORES, market(), replace(FREE, cost_bps=5.0, min_cost_usd=1.0, initial_capital=100))
     assert tiny.trades.loc[tiny.trades["portfolio"] == "Q2", "cost"].iloc[0] == 1.0
 
 
 def test_the_borrow_fee_accrues_daily_on_the_short_side():
-    result = run_backtest(SCORES, market(), BacktestConfig(quantiles=2, cost_bps=0, min_cost_usd=0))
+    result = run_backtest(SCORES, market(), replace(FREE, borrow_bps=25.0))
     fee = result.daily.loc[(result.daily["portfolio"] == "Q2-Q1") & (result.daily["date"] == D2), "borrow_fee"]
 
     assert fee.item() == pytest.approx(10000 * 0.0025 / 365)
@@ -207,7 +208,7 @@ def test_trades_below_the_minimum_trade_are_skipped():
 
 
 def test_gross_and_net_values_split_by_the_costs():
-    result = run_backtest(SCORES, market(), BacktestConfig(quantiles=2))
+    result = run_backtest(SCORES, market(), BacktestConfig(execution_lag_days=1, quantiles=2))
 
     assert (result.daily["value_net"] < result.daily["value_gross"]).all()
     check_backtest(result)
@@ -218,8 +219,27 @@ def test_quantiles_split_ranked_scores_evenly_and_keep_ties_together():
     assert quantile_of(pd.Series([1.0, 1.0, 1.0, 2.0]), 2).tolist() == [1, 1, 1, 2]
 
 
+def test_a_config_must_state_its_execution_lag():
+    with pytest.raises(TypeError, match="execution_lag_days"):
+        BacktestConfig(quantiles=2)
+
+
+def test_the_summary_records_the_execution_lag():
+    summary = run_backtest(SCORES, market(), replace(FREE, execution_lag_days=2)).summary
+
+    assert (summary["execution_lag_days"] == 2).all()
+
+
+def test_lag_sensitivity_stacks_one_summary_per_execution_lag():
+    stacked = lag_sensitivity(SCORES, market(), FREE, lags=(0, 1, 2))
+    one_day = run_backtest(SCORES, market(), FREE).summary
+
+    assert stacked.groupby("execution_lag_days").size().to_dict() == {0: 6, 1: 6, 2: 6}
+    pd.testing.assert_frame_equal(stacked[stacked["execution_lag_days"] == 1].reset_index(drop=True), one_day)
+
+
 def test_the_summary_has_a_gross_and_a_net_row_per_portfolio():
-    summary = run_backtest(SCORES, market(), BacktestConfig(quantiles=2)).summary
+    summary = run_backtest(SCORES, market(), BacktestConfig(execution_lag_days=1, quantiles=2)).summary
 
     assert list(zip(summary["portfolio"], summary["basis"])) == [
         (name, basis) for name in ("Q1", "Q2", "Q2-Q1") for basis in ("gross", "net")
@@ -291,9 +311,9 @@ def test_check_backtest_catches_target_weights_that_do_not_sum_to_one():
 
 def test_config_rejects_impossible_parameters():
     with pytest.raises(ValueError):
-        BacktestConfig(quantiles=1)
+        BacktestConfig(execution_lag_days=1, quantiles=1)
     with pytest.raises(ValueError):
-        BacktestConfig(bankruptcy_haircut=1.5)
+        BacktestConfig(execution_lag_days=1, bankruptcy_haircut=1.5)
 
 
 def test_write_backtest_never_overwrites(tmp_path):

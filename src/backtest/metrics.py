@@ -39,6 +39,7 @@ def summarize(daily: pd.DataFrame, config: BacktestConfig, benchmark: pd.Series 
             row = {
                 "portfolio": name,
                 "basis": basis,
+                "execution_lag_days": config.execution_lag_days,
                 "cagr": growth[basis],
                 "volatility": volatility,
                 "sharpe_zero_risk_free": returns.mean() * TRADING_DAYS_PER_YEAR / volatility if volatility else np.nan,
