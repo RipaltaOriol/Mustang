@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.config import BacktestConfig
-from src.backtest.inputs import BANKRUPT, Market
+from src.backtest.inputs import BANKRUPT, MarketGrid
 from src.backtest.portfolios import Rebalance, weight_vector
 
 BORROW_DAYS_PER_YEAR = 365
@@ -18,7 +18,7 @@ EVENTS_COLUMNS = ("portfolio", "date", "permaticker", "event", "exit_reason", "v
 
 
 @dataclass(frozen=True)
-class Run:
+class PortfolioRun:
     daily: pd.DataFrame
     holdings: pd.DataFrame
     trades: pd.DataFrame
@@ -27,18 +27,18 @@ class Run:
 
 def simulate(
     name: str,
-    plans: list[Rebalance],
-    grid: Market,
+    rebalances: list[Rebalance],
+    market_grid: MarketGrid,
     config: BacktestConfig,
     cash_returns: np.ndarray,
-) -> Run:
+) -> PortfolioRun:
     """
     Hold one Portfolio day by day: trade to its target weights at each Trade Date's close, then let the
     holdings drift with total returns, Exits and borrow fees until the next.
     """
-    by_trade_index = {plan.trade_index: plan for plan in plans}
-    first = plans[0].trade_index
-    companies = grid.companies
+    by_trade_index = {rebalance.trade_index: rebalance for rebalance in rebalances}
+    first = rebalances[0].trade_index
+    companies = market_grid.companies
     positions = np.zeros(len(companies))
     cash = config.initial_capital
     daily: list[dict] = []
@@ -46,33 +46,33 @@ def simulate(
     trades: list[dict] = []
     events: list[dict] = []
 
-    for i in range(first, len(grid.days)):
-        day = grid.days[i]
+    for i in range(first, len(market_grid.days)):
+        day = market_grid.days[i]
         borrow_fee = 0.0
         if i > first:
             held = positions != 0
-            returns = grid.returns[i]
+            returns = market_grid.returns[i]
             for c in np.flatnonzero(held & np.isnan(returns)):
                 events.append(_event(name, day, companies[c], MISSING_RETURN, None, positions[c], positions[c]))
             positions = positions * (1 + np.nan_to_num(returns))
             cash *= 1 + cash_returns[i]
-            for c in np.flatnonzero(held & (grid.exit_day == i)):
+            for c in np.flatnonzero(held & (market_grid.exit_day == i)):
                 before = positions[c]
-                if grid.exit_reason[c] == BANKRUPT:
+                if market_grid.exit_reason[c] == BANKRUPT:
                     positions[c] *= 1 - config.bankruptcy_haircut
-                events.append(_event(name, day, companies[c], EXIT, grid.exit_reason[c], before, positions[c]))
+                events.append(_event(name, day, companies[c], EXIT, market_grid.exit_reason[c], before, positions[c]))
                 cash += positions[c]
                 positions[c] = 0.0
             short_value = -positions[positions < 0].sum()
-            elapsed = (day - grid.days[i - 1]).days
+            elapsed = (day - market_grid.days[i - 1]).days
             borrow_fee = short_value * config.borrow_bps / 10_000 * elapsed / BORROW_DAYS_PER_YEAR
             cash -= borrow_fee
 
         trading_cost, turnover = 0.0, np.nan
-        plan = by_trade_index.get(i)
-        if plan is not None:
+        rebalance = by_trade_index.get(i)
+        if rebalance is not None:
             value = cash + positions.sum()
-            weights = weight_vector(plan.weights[name], companies)
+            weights = weight_vector(rebalance.weights[name], companies)
             target = weights * value
             delta = target - positions
             executed = (np.abs(delta) > 1e-9) & (np.abs(delta) >= config.min_trade_usd)
@@ -81,7 +81,7 @@ def simulate(
                 holdings.append(
                     {
                         "portfolio": name,
-                        "rebalance_date": plan.rebalance_date,
+                        "rebalance_date": rebalance.rebalance_date,
                         "trade_date": day,
                         "permaticker": companies[c],
                         "target_weight": weights[c],
@@ -98,7 +98,7 @@ def simulate(
                         "cost": costs[c],
                     }
                 )
-            for company in plan.not_bought[name]:
+            for company in rebalance.not_bought[name]:
                 events.append(_event(name, day, company, NOT_BOUGHT, None, 0.0, 0.0))
             positions = np.where(executed, target, positions)
             trading_cost = costs.sum()
@@ -120,7 +120,7 @@ def simulate(
             }
         )
 
-    return Run(
+    return PortfolioRun(
         pd.DataFrame(daily),
         pd.DataFrame(holdings, columns=list(HOLDINGS_COLUMNS)),
         pd.DataFrame(trades, columns=list(TRADES_COLUMNS)),

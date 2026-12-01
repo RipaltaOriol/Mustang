@@ -18,7 +18,7 @@ class BacktestInputError(Exception):
 
 
 @dataclass(frozen=True)
-class Market:
+class MarketGrid:
     """
     Market data as a trading day × Company grid, where a missing return is NaN.
     """
@@ -32,6 +32,15 @@ class Market:
 
     def day_index(self, day: pd.Timestamp) -> int:
         return int(self.days.get_loc(day))
+
+    def buyable(self, day_index: int, permatickers: pd.Index) -> pd.Series:
+        """
+        Return whether each Company can be bought on a day: it has a row then and has not Exited by then.
+        """
+        columns = self.companies.get_indexer(permatickers)
+        exit_day = self.exit_day[columns]
+        not_exited = (exit_day == NO_EXIT) | (exit_day > day_index)
+        return pd.Series(self.listed[day_index, columns] & not_exited, index=permatickers)
 
 
 def check_inputs(scores: pd.DataFrame, market: pd.DataFrame, config: BacktestConfig) -> None:
@@ -73,7 +82,7 @@ def check_inputs(scores: pd.DataFrame, market: pd.DataFrame, config: BacktestCon
         raise BacktestInputError(f"{early.sum()} Exits are not their Company's last row.")
 
 
-def market_grid(market: pd.DataFrame) -> Market:
+def build_market_grid(market: pd.DataFrame) -> MarketGrid:
     days = pd.DatetimeIndex(sorted(market["date"].unique()))
     companies = pd.Index(sorted(market["permaticker"].unique()))
     rows = days.get_indexer(market["date"])
@@ -89,7 +98,7 @@ def market_grid(market: pd.DataFrame) -> Market:
     exits = market["exit_reason"].notna().to_numpy()
     exit_day[columns[exits]] = rows[exits]
     exit_reason[columns[exits]] = market["exit_reason"].to_numpy()[exits]
-    return Market(days, companies, returns, listed, exit_day, exit_reason)
+    return MarketGrid(days, companies, returns, listed, exit_day, exit_reason)
 
 
 def _require_columns(frame: pd.DataFrame, columns: tuple[str, ...], name: str) -> None:

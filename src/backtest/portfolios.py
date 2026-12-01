@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.config import BacktestConfig
-from src.backtest.inputs import NO_EXIT, Market
+from src.backtest.inputs import MarketGrid
 
 logger = logging.getLogger(__name__)
 
@@ -31,18 +31,20 @@ def quantile_of(scores: pd.Series, quantiles: int) -> pd.Series:
     return (-((-doubled_ranks * quantiles) // (2 * len(scores)))).clip(1, quantiles)
 
 
-def plan_rebalances(scores: pd.DataFrame, market: pd.DataFrame, grid: Market, config: BacktestConfig) -> list[Rebalance]:
+def plan_rebalances(
+    scores: pd.DataFrame, market: pd.DataFrame, market_grid: MarketGrid, config: BacktestConfig
+) -> list[Rebalance]:
     caps = market.set_index(["date", "permaticker"])["market_cap"]
     first_scored = scores.loc[scores["score"].notna(), "date"].min()
-    plans = []
+    rebalances = []
     for rebalance_date, on_date in scores[scores["date"] >= first_scored].groupby("date"):
-        trade_index = grid.day_index(rebalance_date) + config.execution_lag_days
-        if trade_index >= len(grid.days):
+        trade_index = market_grid.day_index(rebalance_date) + config.execution_lag_days
+        if trade_index >= len(market_grid.days):
             logger.warning("%s has no Trade Date in the market data, so it is not traded.", rebalance_date.date())
             continue
         ranked = on_date.dropna(subset=["score"]).set_index("permaticker")["score"]
-        plans.append(_rebalance(rebalance_date, trade_index, ranked, caps, grid, config))
-    return plans
+        rebalances.append(_rebalance(rebalance_date, trade_index, ranked, caps, market_grid, config))
+    return rebalances
 
 
 def _rebalance(
@@ -50,13 +52,10 @@ def _rebalance(
     trade_index: int,
     ranked: pd.Series,
     caps: pd.Series,
-    grid: Market,
+    market_grid: MarketGrid,
     config: BacktestConfig,
 ) -> Rebalance:
-    columns = grid.companies.get_indexer(ranked.index)
-    exit_day = grid.exit_day[columns]
-    buyable = grid.listed[trade_index, columns] & ((exit_day == NO_EXIT) | (exit_day > trade_index))
-    buyable = pd.Series(buyable, index=ranked.index)
+    buyable = market_grid.buyable(trade_index, ranked.index)
     quantile = quantile_of(ranked, config.quantiles) if len(ranked) else pd.Series(dtype=int)
 
     weights: dict[str, pd.Series] = {}

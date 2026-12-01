@@ -7,10 +7,10 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.config import Basis, BacktestConfig
-from src.backtest.inputs import BacktestInputError, check_inputs, market_grid
+from src.backtest.inputs import BacktestInputError, build_market_grid, check_inputs
 from src.backtest.metrics import BASES, summarize
 from src.backtest.portfolios import plan_rebalances
-from src.backtest.simulate import Run, simulate
+from src.backtest.simulate import PortfolioRun, simulate
 
 DAILY_COLUMNS = (
     "portfolio",
@@ -75,19 +75,19 @@ def run_backtest(
     See: docs/adr/0004-the-backtest-reads-only-scores-and-market-data.md
     """
     check_inputs(scores, market, config)
-    grid = market_grid(market)
-    plans = plan_rebalances(scores, market, grid, config)
-    if not plans:
+    market_grid = build_market_grid(market)
+    rebalances = plan_rebalances(scores, market, market_grid, config)
+    if not rebalances:
         raise BacktestInputError("No Rebalance Date has a Trade Date inside the market data.")
-    daily_cash_returns = np.zeros(len(grid.days))
+    daily_cash_returns = np.zeros(len(market_grid.days))
     if cash_returns is not None:
-        daily_cash_returns = cash_returns.reindex(grid.days).fillna(0.0).to_numpy()
+        daily_cash_returns = cash_returns.reindex(market_grid.days).fillna(0.0).to_numpy()
 
     gross_config = config.without_costs()
     daily, holdings, trades, events = [], [], [], []
     for name in config.portfolio_names:
-        gross = simulate(name, plans, grid, gross_config, daily_cash_returns)
-        net = simulate(name, plans, grid, config, daily_cash_returns)
+        gross = simulate(name, rebalances, market_grid, gross_config, daily_cash_returns)
+        net = simulate(name, rebalances, market_grid, config, daily_cash_returns)
         daily.append(_daily(gross, net, config.initial_capital))
         holdings.append(net.holdings)
         trades.append(net.trades)
@@ -118,9 +118,11 @@ def check_backtest(result: BacktestResult) -> None:
     weights = result.holdings
     sides = weights.assign(side=np.sign(weights["target_weight"]))
     sums = sides[sides["side"] != 0].groupby(["portfolio", "trade_date", "side"])["target_weight"].sum()
-    off = (sums - sums.index.get_level_values("side")).abs() > TOLERANCE
-    if off.any():
-        raise BacktestCheckError(f"{off.sum()} Trade Dates have target weights that do not sum to 1 long or -1 short.")
+    unbalanced = (sums - sums.index.get_level_values("side")).abs() > TOLERANCE
+    if unbalanced.any():
+        raise BacktestCheckError(
+            f"{unbalanced.sum()} Trade Dates have target weights that do not sum to 1 long or -1 short."
+        )
 
     scale = daily["value_net"].abs().clip(lower=1.0)
     if ((daily["value_net"] - daily["holdings_value"] - daily["cash"]).abs() > TOLERANCE * scale).any():
@@ -155,7 +157,7 @@ def write_backtest(result: BacktestResult, directory: Path | str, name: str, as_
     return folder
 
 
-def _daily(gross: Run, net: Run, initial_capital: float) -> pd.DataFrame:
+def _daily(gross: PortfolioRun, net: PortfolioRun, initial_capital: float) -> pd.DataFrame:
     table = net.daily.rename(columns={"value": "value_net"})
     table["value_gross"] = gross.daily["value"].to_numpy()
     for basis in BASES:
