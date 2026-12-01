@@ -1,0 +1,459 @@
+% tests/test_backtest_docs.py reads the macros below, so nest braces at most one level deep in their arguments.
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\glossaryterm}[2]{\item[#1] #2}
+\newcommand{\param}[4]{#1 & \texttt{#2} & #3 & #4 \\}
+\newcommand{\inputcolumn}[3]{\texttt{#2} & #3 \\}
+\newcommand{\outputcolumn}[3]{\texttt{#2} & #3 \\}
+\newcommand{\eventkind}[2]{\item \texttt{#1}: #2}
+\newcommand{\metric}[2]{\texttt{#1} & #2 \\}
+\newcommand{\exparam}[2]{\texttt{#1} $=$ #2}
+\newcommand{\exscore}[2]{#1 & #2 \\}
+\newcommand{\exreturn}[5]{#1 & #2 & #3 & #4 & #5 \\}
+\newcommand{\exexit}[2]{#1 Exits as \texttt{#2}}
+\newcommand{\exvalue}[4]{#1 & #2 & #3 & #4 \\}
+\newcommand{\exevent}[6]{#1 & #2 & #3 & \texttt{#4} & #5 & #6 \\}
+
+\title{Backtest\\\large Methodology}
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent This note describes how the Backtest turns a table of Scores and a table of market data
+into Portfolio values, trades, events and a summary. It describes the method only: it holds no
+results, and no parameter values beyond those of the illustrative example in
+Appendix~\ref{app:example}. The code in \texttt{src/backtest/} is the source of truth;
+\texttt{tests/test\_backtest\_docs.py} fails when this note and the code disagree.
+
+The Backtest knows nothing about any Signal (ADR~0004). How a Signal's table becomes Scores is
+described with that Signal, not here.
+
+\section{Terms}
+
+Capitalised terms follow \texttt{GLOSSARY.md}. The ones this note relies on, quoted from it:
+
+\begin{description}
+  \glossaryterm{Backtest}{A simulation of how Portfolios built from a Signal would have performed, trading on the dates and at the prices that were really available.}
+  \glossaryterm{Score}{A Signal's value turned so that a higher Score means the Signal expects a higher return, public before the close of the Rebalance Date it is dated. A Backtest reads Scores, never the Signal itself.}
+  \glossaryterm{Rebalance Date}{A date on which Signals are measured and Companies are ranked.}
+  \glossaryterm{Portfolio}{A set of holdings in Companies, set on each Trade Date from Scores and left to drift with returns until the next.}
+  \glossaryterm{Quantile Portfolio}{A Portfolio of the Constituents whose Score falls in one quantile on a Rebalance Date.}
+  \glossaryterm{Long-Short Portfolio}{A Portfolio that is long one Quantile Portfolio and short another.}
+  \glossaryterm{Trade Date}{The trading day on which a Portfolio trades to its new holdings, at that day's close: one Execution Lag after the Rebalance Date.}
+  \glossaryterm{Execution Lag}{The number of trading days from a Rebalance Date to its Trade Date, chosen for each Backtest.}
+  \glossaryterm{Holding Period}{The span from one Trade Date to the next, over which a Portfolio's holdings drift with returns.}
+  \glossaryterm{Turnover}{The value traded on a Trade Date to move from the drifted holdings to the new ones, as a fraction of the Portfolio's value.}
+  \glossaryterm{Exit}{The end of a Company's listing, by acquisition, bankruptcy or another cause. It is recorded on the Company's last row only.}
+  \glossaryterm{Bankruptcy Haircut}{The fraction of a bankrupt Company's last price that a holder is assumed to lose at its Exit, because that price is often above what holders really received.}
+  \glossaryterm{Gross Return}{A Portfolio's return before trading costs and borrow fees.}
+  \glossaryterm{Net Return}{A Portfolio's return after trading costs and borrow fees.}
+  \glossaryterm{Benchmark}{An external return series that a Portfolio's returns are compared against.}
+\end{description}
+
+\section{Parameters}
+
+The fields of \texttt{BacktestConfig}. The Execution Lag has no default, so every Backtest states
+it (ADR~0006).
+
+\begin{center}
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+Symbol & Field & Default & Meaning \\
+\midrule
+\param{$\ell$}{execution\_lag\_days}{none}{The Execution Lag, in trading days; $\ell \ge 0$.}
+\param{$K$}{quantiles}{5}{The number of Quantile Portfolios; $K \ge 2$.}
+\param{---}{weighting}{equal}{\texttt{equal}, or \texttt{market\_cap} on the Rebalance Date.}
+\param{$c$}{cost\_bps}{5}{Trading cost per trade, in basis points of the value traded.}
+\param{$c_{\min}$}{min\_cost\_usd}{1}{The smallest trading cost charged on a trade, in dollars.}
+\param{$m$}{min\_trade\_usd}{0}{Trades smaller than this, in dollars, are skipped.}
+\param{$\beta$}{borrow\_bps}{25}{Annual borrow fee on short positions, in basis points.}
+\param{$h$}{bankruptcy\_haircut}{0.5}{The Bankruptcy Haircut, $0 \le h \le 1$ (ADR~0005).}
+\param{$V_0$}{initial\_capital}{10000}{Each Portfolio's value before its first Trade Date, in dollars.}
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent Two optional inputs sit beside the config: a Benchmark series $b_t$ of daily returns,
+and a series of daily cash returns $\rho_t$, taken as $0$ on any day it does not cover.
+
+\section{Inputs}
+
+\subsection{Columns}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+Column & Holds \\
+\midrule
+\multicolumn{2}{l}{\emph{Scores}, one row per Company per Rebalance Date} \\
+\inputcolumn{scores}{date}{The Rebalance Date $t$.}
+\inputcolumn{scores}{permaticker}{The Company's permanent identifier.}
+\inputcolumn{scores}{score}{The Score $z_{i,t}$, public before the close of $t$; empty when the Company is not ranked.}
+\midrule
+\multicolumn{2}{l}{\emph{Market data}, one row per Company per trading day it is listed} \\
+\inputcolumn{market}{date}{The trading day.}
+\inputcolumn{market}{permaticker}{The Company's permanent identifier.}
+\inputcolumn{market}{total\_return}{The Company's return over the day, dividends included, $r_{i,d}$; empty when unknown.}
+\inputcolumn{market}{market\_cap}{The Company's market capitalisation at the day's close.}
+\inputcolumn{market}{exit\_reason}{On the Company's last row only, why it Exits, such as \texttt{acquired} or \texttt{bankrupt}; otherwise empty.}
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent The trading days of the Backtest are the distinct dates of the market data, in order,
+$d_0 < d_1 < \dots < d_{D-1}$.
+
+\subsection{Refusals}
+
+The Backtest refuses to run, raising \texttt{BacktestInputError}, when
+\begin{itemize}
+  \item either table lacks a column above, or holds two rows for one (date, permaticker);
+  \item no row has a Score;
+  \item a Score's date is not a trading day of the market data;
+  \item a Scored row has no market data on its Rebalance Date;
+  \item the weighting is \texttt{market\_cap} and a Scored row's market cap is missing or $\le 0$;
+  \item a Company has more than one Exit, or an Exit that is not on its last row;
+  \item no Rebalance Date has a Trade Date inside the market data.
+\end{itemize}
+
+\section{Method}
+
+\subsection{Rebalance and Trade Dates}
+
+The Rebalance Dates are the distinct dates of the Scores, starting from the first date on which
+some Company has a Score. Each Rebalance Date $t = d_j$ has the Trade Date
+\begin{equation}
+  T(t) = d_{j+\ell},
+\end{equation}
+counted in trading days of the market data. A Rebalance Date with $j + \ell \ge D$ has no Trade
+Date; it is skipped with a warning. Figure~\ref{fig:timeline} shows one Holding Period.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=1.45cm, every node/.style={font=\small}]
+  \draw[-{Stealth}] (0,0) -- (10.6,0);
+  \foreach \x/\lab in {0/$t$, 2/$T(t)$, 4/$d$, 8/$T(t')$} {
+    \draw (\x,0.12) -- (\x,-0.12);
+    \node[below=3pt] at (\x,-0.12) {\lab};
+  }
+  \draw[decorate,decoration={brace,amplitude=5pt}] (0,0.3) -- (2,0.3)
+    node[midway,above=6pt] {$\ell$ trading days};
+  \draw[decorate,decoration={brace,amplitude=5pt}] (2,0.3) -- (8,0.3)
+    node[midway,above=6pt] {Holding Period};
+  \node[align=center, above] at (0,0.95) {Score public\\before close};
+  \node[align=center, below] at (2,-0.75) {trade to $w_{i,t}$\\at the close};
+  \node[align=center, below] at (4.6,-0.75) {each day: returns, cash return,\\Exits, borrow fee};
+  \node[align=center, below] at (8,-0.75) {drifted holdings\\traded to $w_{i,t'}$};
+\end{tikzpicture}
+\caption{One Holding Period. $t'$ is the next Rebalance Date.}
+\label{fig:timeline}
+\end{figure}
+
+\subsection{Quantiles}
+
+On Rebalance Date $t$, let $U_t$ be the Companies with a Score, $n = |U_t|$, and $q_{i,t}$ the
+rank of $z_{i,t}$ within $U_t$ in ascending order, tied Scores sharing the average of their ranks.
+Company $i$ falls in quantile
+\begin{equation}
+  k_{i,t} = \min\!\left(K,\ \max\!\left(1,\ \left\lceil \frac{q_{i,t}\, K}{n} \right\rceil\right)\right),
+\end{equation}
+so quantile $1$ holds the lowest Scores and quantile $K$ the highest, and tied Scores fall in one
+quantile. The Quantile Portfolios are named $\mathrm{Q}1, \dots, \mathrm{Q}K$. A Company with no
+Score is in no Portfolio.
+
+\subsection{Target weights}
+
+A Company can be bought on the Trade Date when it has a market-data row that day and has not
+Exited before it; a Company that Exits on the Trade Date itself can be bought. Let $M_{k,t}$ be
+the Companies of quantile $k$ that can be bought. The others are not bought, and each is listed
+as a \texttt{not\_bought} event. The target weights of $\mathrm{Q}k$ are
+\begin{equation}
+  w_{i,t} =
+  \begin{cases}
+    \dfrac{1}{|M_{k,t}|} & \text{equal weighting}, \\[2ex]
+    \dfrac{\mathit{cap}_{i,t}}{\sum_{j \in M_{k,t}} \mathit{cap}_{j,t}} & \text{market-cap weighting},
+  \end{cases}
+  \qquad i \in M_{k,t},
+\end{equation}
+with market caps taken on the Rebalance Date $t$, not the Trade Date. The Long-Short Portfolio,
+named $\mathrm{Q}K{-}\mathrm{Q}1$, is long $\mathrm{Q}K$ and short $\mathrm{Q}1$: its weights are
+$w_{i,t}$ on $M_{K,t}$ and $-w_{i,t}$ on $M_{1,t}$, summing to $+1$ long and $-1$ short.
+
+\subsection{Holding a Portfolio day by day}
+
+Each Portfolio holds a dollar position $x_i$ in each Company and a cash balance $C$. It starts on
+the first Trade Date with $C = V_0$ and no positions. On each later trading day $d$, in this
+order:
+
+\begin{enumerate}
+  \item \textbf{Returns.} Every position drifts with the day's return,
+    $x_i \leftarrow x_i (1 + r_{i,d})$. A held Company with no return that day keeps its value,
+    and is listed as a \texttt{missing\_return} event.
+  \item \textbf{Cash.} $C \leftarrow C (1 + \rho_d)$.
+  \item \textbf{Exits.} Each held Company that Exits on $d$, and is not in the targets of a trade
+    on $d$, is closed into cash: $C \leftarrow C + x_i (1 - h\,\mathbf{1}[\text{bankrupt}])$ and
+    $x_i \leftarrow 0$. A long position loses the Bankruptcy Haircut; a short one gains it.
+  \item \textbf{Borrow.} With $S = \sum_{x_i < 0} |x_i|$ the short value after Exits and
+    $\Delta$ the calendar days since the previous trading day,
+    \begin{equation}
+      C \leftarrow C - S \cdot \frac{\beta}{10\,000} \cdot \frac{\Delta}{365}.
+    \end{equation}
+  \item \textbf{Trade}, on a Trade Date only. With $V = C + \sum_i x_i$ the drifted value, each
+    Company is traded by $\delta_i = w_i V - x_i$, where $w_i = 0$ for a Company not in the new
+    targets. A trade is executed when $|\delta_i| > 10^{-9}$ and $|\delta_i| \ge m$; a skipped
+    trade leaves $x_i$ as it is. Each executed trade costs
+    \begin{equation}
+      \kappa_i = \max\!\left(c_{\min},\ \frac{c}{10\,000} |\delta_i|\right),
+    \end{equation}
+    then $x_i \leftarrow w_i V$ and $C \leftarrow C - \sum_i \delta_i - \sum_i \kappa_i$ over the
+    executed trades. The Turnover is $\sum_i |\delta_i| / V$ over the executed trades. Finally,
+    each Company still held that Exits on $d$ is closed into cash as in step~3, so a Company bought
+    on its Exit day Exits at that close.
+\end{enumerate}
+
+\noindent The first Trade Date runs step~5 only. The Portfolio's value at the close of $d$ is
+\begin{equation}
+  V_d = C + \sum_i x_i .
+\end{equation}
+
+\subsection{Gross and net}
+
+Each Portfolio is held twice: once as above, giving the net values $V^{\text{net}}_d$, and once
+with $c = c_{\min} = \beta = 0$, giving the gross values $V^{\text{gross}}_d$. Each basis has the
+daily return
+\begin{equation}
+  R_d = \frac{V_d}{V_{d^-}} - 1,
+\end{equation}
+where $d^-$ is the previous trading day, and $V_{d^-} = V_0$ on the first Trade Date. The
+holdings, trades and events, and the daily columns other than values and returns, come from the
+net run.
+
+\section{Summary}
+
+\texttt{summarize} gives one row per Portfolio and basis. Over the $N$ trading days from the first
+Trade Date to the last day of the market data, with $R_d$ the basis's daily returns, $V_{\text{end}}$ its last value
+and $Y$ the calendar days from the first to the last of those days divided by $365.25$:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+Column & Value \\
+\midrule
+\metric{portfolio}{The Portfolio's name.}
+\metric{basis}{\texttt{gross} or \texttt{net}.}
+\metric{execution\_lag\_days}{$\ell$, so a number copied out of a result keeps it.}
+\metric{cagr}{$(V_{\text{end}} / V_0)^{1/Y} - 1$; empty when $Y \le 0$ or $V_{\text{end}} \le 0$.}
+\metric{volatility}{$\sigma = \operatorname{sd}(R_d)\sqrt{252}$, with the sample standard deviation.}
+\metric{sharpe\_zero\_risk\_free}{$252\,\overline{R_d} / \sigma$, taking the risk-free rate as zero.}
+\metric{max\_drawdown}{$\min_d \left( V_d / \max_{d' \le d} V_{d'} - 1 \right)$, with $V_0$ at the start of the path.}
+\metric{t\_stat}{$\overline{R_d} / (\operatorname{sd}(R_d)/\sqrt{N})$, for the Long-Short Portfolio only.}
+\metric{average\_turnover}{The mean Turnover over the Trade Dates after the first, which builds the Portfolio from cash.}
+\metric{annual\_cost\_drag}{The gross \texttt{cagr} less the net \texttt{cagr}, the same on both rows.}
+\metric{average\_holdings}{The mean number of Companies held at the close, from the net run.}
+\metric{excess\_return}{With a Benchmark: $252\,\overline{e_d}$, where $e_d = R_d - b_d$ on the days both exist.}
+\metric{tracking\_error}{With a Benchmark: $\operatorname{sd}(e_d)\sqrt{252}$.}
+\metric{information\_ratio}{With a Benchmark: \texttt{excess\_return} / \texttt{tracking\_error}.}
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent \texttt{BacktestResult.drawdowns} gives each day's $V_d / \max(V_0, \max_{d' \le d} V_{d'}) - 1$.
+\texttt{lag\_sensitivity} runs one Backtest per Execution Lag in a list, all else equal, and
+stacks their summaries.
+
+\section{Output}
+
+A \texttt{BacktestResult} holds the config, the summary above and four tables, with these columns
+in this order.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+Column & Holds \\
+\midrule
+\multicolumn{2}{l}{\emph{daily}: one row per Portfolio per trading day from the first Trade Date} \\
+\outputcolumn{daily}{portfolio}{The Portfolio's name.}
+\outputcolumn{daily}{date}{The trading day $d$.}
+\outputcolumn{daily}{value\_gross}{$V^{\text{gross}}_d$.}
+\outputcolumn{daily}{value\_net}{$V^{\text{net}}_d$.}
+\outputcolumn{daily}{gross\_return}{$R^{\text{gross}}_d$.}
+\outputcolumn{daily}{net\_return}{$R^{\text{net}}_d$.}
+\outputcolumn{daily}{holdings\_value}{$\sum_i x_i$.}
+\outputcolumn{daily}{cash}{$C$.}
+\outputcolumn{daily}{holdings\_count}{The number of Companies held at the close.}
+\outputcolumn{daily}{turnover}{The Turnover; empty on a day that is not a Trade Date.}
+\outputcolumn{daily}{trading\_cost}{$\sum_i \kappa_i$.}
+\outputcolumn{daily}{borrow\_fee}{The borrow fee charged that day.}
+\midrule
+\multicolumn{2}{l}{\emph{holdings}: one row per Company held or targeted on each Trade Date} \\
+\outputcolumn{holdings}{portfolio}{The Portfolio's name.}
+\outputcolumn{holdings}{rebalance\_date}{The Rebalance Date $t$.}
+\outputcolumn{holdings}{trade\_date}{The Trade Date $T(t)$.}
+\outputcolumn{holdings}{permaticker}{The Company.}
+\outputcolumn{holdings}{target\_weight}{$w_{i,t}$, or $0$ when the Company is sold out of.}
+\outputcolumn{holdings}{drifted\_weight}{$x_i / V$ before the trade.}
+\midrule
+\multicolumn{2}{l}{\emph{trades}: one row per executed trade} \\
+\outputcolumn{trades}{portfolio}{The Portfolio's name.}
+\outputcolumn{trades}{trade\_date}{The Trade Date.}
+\outputcolumn{trades}{permaticker}{The Company.}
+\outputcolumn{trades}{notional}{$\delta_i$, negative for a sale.}
+\outputcolumn{trades}{cost}{$\kappa_i$.}
+\midrule
+\multicolumn{2}{l}{\emph{events}: one row per event below} \\
+\outputcolumn{events}{portfolio}{The Portfolio's name.}
+\outputcolumn{events}{date}{The trading day of the event.}
+\outputcolumn{events}{permaticker}{The Company.}
+\outputcolumn{events}{event}{The kind of event.}
+\outputcolumn{events}{exit\_reason}{The Exit's reason, for an \texttt{exit} event.}
+\outputcolumn{events}{value\_before}{The position before the event.}
+\outputcolumn{events}{value\_after}{The position after it: after the Bankruptcy Haircut, for an \texttt{exit}.}
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\noindent The kinds of event are:
+\begin{itemize}
+  \eventkind{exit}{a held Company Exits and its position is closed into cash.}
+  \eventkind{missing\_return}{a held Company has no return on a day, so its position keeps its value.}
+  \eventkind{not\_bought}{a Company in a Portfolio's quantile cannot be bought on the Trade Date.}
+\end{itemize}
+
+\noindent \texttt{write\_backtest} writes the four tables, the summary and the config to a new folder
+named \texttt{backtest\_<name>\_<date>}, and refuses to overwrite a folder that exists.
+
+\section{Checks}
+
+\texttt{check\_backtest} raises \texttt{BacktestCheckError} when a result breaks a rule that makes
+it wrong:
+\begin{itemize}
+  \item a Portfolio has two daily rows on one date;
+  \item on a Trade Date, a Portfolio's positive target weights do not sum to $1$, or its negative
+    ones to $-1$, within $10^{-6}$;
+  \item a daily value is not its holdings plus cash;
+  \item a trading cost or borrow fee is negative;
+  \item with $m = 0$, a net value exceeds its gross value while the gross value is positive.
+\end{itemize}
+
+\section{Assumptions}
+
+These hold whatever the parameters, and a reader of a result should know them.
+
+\begin{itemize}
+  \item Each Quantile Portfolio is fully invested long. The Long-Short Portfolio is $+1$ long and
+    $-1$ short on its value, so its gross exposure is twice its capital, and the proceeds of its
+    shorts sit in cash.
+  \item When cash returns are given, all cash earns them, including the proceeds of shorts.
+  \item Trades fill at the Trade Date's close, at the price the return series implies, with no
+    market impact beyond the trading cost.
+  \item The borrow fee accrues over calendar days, out of 365, at one rate for every Company.
+    The summary annualises daily returns with 252 trading days, and \texttt{cagr} counts years of
+    365.25 calendar days.
+  \item The gross run is a separate run with no trading costs or borrow. When $m > 0$ the two runs
+    can skip different trades, so their holdings can differ.
+  \item A held Company with no return on a day is held flat that day, not removed.
+  \item A Rebalance Date on which no Company has a Score, after the first that does, sells every
+    position and holds cash until the next Trade Date.
+  \item An acquired Exit, or one for another reason, is closed at its last price as it is; only a
+    \texttt{bankrupt} Exit takes the Bankruptcy Haircut (ADR~0005).
+\end{itemize}
+
+\clearpage
+\appendix
+\section{Illustrative example}
+\label{app:example}
+
+Synthetic Companies A, B, C and D over one week of trading days, Monday 2021-01-04 to Friday
+2021-01-08, with one Rebalance Date, 2021-01-04. The example uses
+\exparam{execution\_lag\_days}{1}, \exparam{quantiles}{2}, \exparam{weighting}{equal},
+\exparam{cost\_bps}{10}, \exparam{min\_cost\_usd}{1}, \exparam{min\_trade\_usd}{0},
+\exparam{borrow\_bps}{365}, \exparam{bankruptcy\_haircut}{0.5} and
+\exparam{initial\_capital}{10000}, with no Benchmark and no cash returns. A borrow rate of
+365 basis points makes the fee one basis point of the short value per calendar day.
+
+\paragraph{Scores on 2021-01-04.}
+\begin{center}
+\begin{tabular}{l r}
+\toprule
+Company & Score \\
+\midrule
+\exscore{A}{1}
+\exscore{B}{2}
+\exscore{C}{3}
+\exscore{D}{4}
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Market data.} Daily total returns; --- marks a day with no row.
+\exexit{B}{bankrupt} on 2021-01-07, its last row.
+\begin{center}
+\begin{tabular}{l r r r r}
+\toprule
+Date & A & B & C & D \\
+\midrule
+\exreturn{2021-01-04}{0.00}{0.00}{0.00}{0.00}
+\exreturn{2021-01-05}{0.00}{0.00}{0.00}{0.00}
+\exreturn{2021-01-06}{0.10}{-0.20}{0.05}{0.00}
+\exreturn{2021-01-07}{0.00}{-0.50}{-0.10}{0.20}
+\exreturn{2021-01-08}{0.05}{---}{0.00}{0.10}
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Working.} With $n = 4$ and $K = 2$, A and B fall in Q1 and C and D in Q2. The Trade Date
+is 2021-01-05. Each Portfolio trades \$5{,}000 per Company at a cost of
+$\max(1, 0.001 \times 5000) = \$5$, so Q1 and Q2 hold \$9{,}990 net, and Q2$-$Q1, which makes four
+trades, holds \$9{,}980.
+
+Q2$-$Q1 is short \$5{,}000 each of A and B. On 2021-01-06 A rises to $-5500$ and B falls to $-4000$,
+so the borrow fee is $0.0001 \times 9500 = 0.95$. On 2021-01-07 B falls to $-2000$ and Exits
+bankrupt: the short closes at $-2000 \times (1 - 0.5) = -1000$, gaining the haircut. The fee that day
+is on A alone, $0.0001 \times 5500 = 0.55$.
+
+\paragraph{Result.}
+\begin{center}
+\begin{tabular}{l l r r}
+\toprule
+Portfolio & Date & Gross value & Net value \\
+\midrule
+\exvalue{Q1}{2021-01-05}{10000.00}{9990.00}
+\exvalue{Q1}{2021-01-06}{9500.00}{9490.00}
+\exvalue{Q1}{2021-01-07}{6500.00}{6490.00}
+\exvalue{Q1}{2021-01-08}{6775.00}{6765.00}
+\midrule
+\exvalue{Q2}{2021-01-05}{10000.00}{9990.00}
+\exvalue{Q2}{2021-01-06}{10250.00}{10240.00}
+\exvalue{Q2}{2021-01-07}{10725.00}{10715.00}
+\exvalue{Q2}{2021-01-08}{11325.00}{11315.00}
+\midrule
+\exvalue{Q2-Q1}{2021-01-05}{10000.00}{9980.00}
+\exvalue{Q2-Q1}{2021-01-06}{10750.00}{10729.05}
+\exvalue{Q2-Q1}{2021-01-07}{14225.00}{14203.50}
+\exvalue{Q2-Q1}{2021-01-08}{14550.00}{14527.92}
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Events.}
+\begin{center}
+\begin{tabular}{l l l l r r}
+\toprule
+Portfolio & Date & Company & Event & Before & After \\
+\midrule
+\exevent{Q1}{2021-01-07}{B}{exit}{2000.00}{1000.00}
+\exevent{Q2-Q1}{2021-01-07}{B}{exit}{-2000.00}{-1000.00}
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}

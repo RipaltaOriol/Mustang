@@ -57,6 +57,6 @@ A research script is a `# %%` Python file in `research/`, run cell by cell in an
 
 **Markdown cells:** `# %% [markdown]` cells may run to several lines, as the exception to the comment rules above. Use them to record what a cell shows and what you concluded, in GLOSSARY words. Comments in code cells follow the rules above.
 
-## Signal documents
+## Methodology documents
 
-A Signal in `src/` has a LaTeX methodology document in `docs/signals/<signal>.tex`, holding the method only and kept honest by a test that reads it against the code (see `tests/test_signal_docs.py`).
+Code in `src/` that turns data into a number someone trades on has a LaTeX methodology document, holding the method only and kept honest by a test that reads it against the code. A Signal's lives in `docs/signals/<signal>.tex` (see `tests/test_signal_docs.py`); the Backtest's in `docs/backtest/backtest.tex` (see `tests/test_backtest_docs.py`). Both tests read the document with `tests/doc_reading.py`.
