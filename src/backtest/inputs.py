@@ -35,11 +35,11 @@ class MarketGrid:
 
     def buyable(self, day_index: int, permatickers: pd.Index) -> pd.Series:
         """
-        Return whether each Company can be bought on a day: it has a row then and has not Exited by then.
+        Return whether each Company can be bought on a day: it has a row then and has not Exited before then.
         """
         columns = self.companies.get_indexer(permatickers)
         exit_day = self.exit_day[columns]
-        not_exited = (exit_day == NO_EXIT) | (exit_day > day_index)
+        not_exited = (exit_day == NO_EXIT) | (exit_day >= day_index)
         return pd.Series(self.listed[day_index, columns] & not_exited, index=permatickers)
 
 
