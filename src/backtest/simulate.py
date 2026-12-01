@@ -40,6 +40,8 @@ def simulate(
     first = rebalances[0].trade_index
     companies = market_grid.companies
     positions = np.zeros(len(companies))
+    no_weights = np.zeros(len(companies))
+    all_companies = np.ones(len(companies), dtype=bool)
     cash = config.initial_capital
     daily: list[dict] = []
     holdings: list[dict] = []
@@ -49,6 +51,8 @@ def simulate(
     for i in range(first, len(market_grid.days)):
         day = market_grid.days[i]
         borrow_fee = 0.0
+        rebalance = by_trade_index.get(i)
+        weights = weight_vector(rebalance.weights[name], companies) if rebalance is not None else no_weights
         if i > first:
             held = positions != 0
             returns = market_grid.returns[i]
@@ -56,23 +60,16 @@ def simulate(
                 events.append(_event(name, day, companies[c], MISSING_RETURN, None, positions[c], positions[c]))
             positions = positions * (1 + np.nan_to_num(returns))
             cash *= 1 + cash_returns[i]
-            for c in np.flatnonzero(held & (market_grid.exit_day == i)):
-                before = positions[c]
-                if market_grid.exit_reason[c] == BANKRUPT:
-                    positions[c] *= 1 - config.bankruptcy_haircut
-                events.append(_event(name, day, companies[c], EXIT, market_grid.exit_reason[c], before, positions[c]))
-                cash += positions[c]
-                positions[c] = 0.0
+            # A Company kept in the new holdings is traded from its drifted holding and Exits after the trade.
+            cash += _settle_exits(name, i, positions, weights == 0, market_grid, config, events)
             short_value = -positions[positions < 0].sum()
             elapsed = (day - market_grid.days[i - 1]).days
             borrow_fee = short_value * config.borrow_bps / 10_000 * elapsed / BORROW_DAYS_PER_YEAR
             cash -= borrow_fee
 
         trading_cost, turnover = 0.0, np.nan
-        rebalance = by_trade_index.get(i)
         if rebalance is not None:
             value = cash + positions.sum()
-            weights = weight_vector(rebalance.weights[name], companies)
             target = weights * value
             delta = target - positions
             executed = (np.abs(delta) > 1e-9) & (np.abs(delta) >= config.min_trade_usd)
@@ -104,6 +101,7 @@ def simulate(
             trading_cost = costs.sum()
             turnover = np.abs(delta[executed]).sum() / value
             cash -= delta[executed].sum() + trading_cost
+            cash += _settle_exits(name, i, positions, all_companies, market_grid, config, events)
 
         holdings_value = positions.sum()
         daily.append(
@@ -126,6 +124,30 @@ def simulate(
         pd.DataFrame(trades, columns=list(TRADES_COLUMNS)),
         pd.DataFrame(events, columns=list(EVENTS_COLUMNS)),
     )
+
+
+def _settle_exits(
+    name: str,
+    i: int,
+    positions: np.ndarray,
+    eligible: np.ndarray,
+    market_grid: MarketGrid,
+    config: BacktestConfig,
+    events: list[dict],
+) -> float:
+    """
+    Close in place every eligible position whose Company Exits on day `i`, and return the cash they leave.
+    """
+    day = market_grid.days[i]
+    cash = 0.0
+    for c in np.flatnonzero(eligible & (positions != 0) & (market_grid.exit_day == i)):
+        before = positions[c]
+        if market_grid.exit_reason[c] == BANKRUPT:
+            positions[c] *= 1 - config.bankruptcy_haircut
+        events.append(_event(name, day, market_grid.companies[c], EXIT, market_grid.exit_reason[c], before, positions[c]))
+        cash += positions[c]
+        positions[c] = 0.0
+    return cash
 
 
 def _event(

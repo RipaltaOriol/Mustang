@@ -116,13 +116,46 @@ def test_a_bankrupt_exit_loses_the_haircut_and_a_short_gains_it():
 
 
 def test_a_company_that_exits_before_its_trade_date_is_not_bought():
-    early = {**RETURNS, 3: [np.nan, 0]}
+    early = {**RETURNS, 3: [np.nan]}
     result = run_backtest(scores((D0, {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0})), market(returns=early), FREE)
 
     first = result.holdings[(result.holdings["portfolio"] == "Q2") & (result.holdings["trade_date"] == D1)]
     assert first.set_index("permaticker")["target_weight"].to_dict() == {4: 1.0}
     not_bought = result.events[result.events["event"] == "not_bought"]
     assert set(zip(not_bought["portfolio"], not_bought["permaticker"])) == {("Q2", 3), ("Q2-Q1", 3)}
+
+
+@pytest.mark.parametrize("reason, cash", [("acquired", 5000), ("bankrupt", 2500)])
+def test_a_company_bought_on_its_exit_day_exits_at_that_close(reason, cash):
+    last_on_trade_date = {**RETURNS, 3: [np.nan, 0]}
+    result = run_backtest(
+        scores((D0, {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0})), market(returns=last_on_trade_date, exits={3: reason}), FREE
+    )
+
+    first = result.holdings[(result.holdings["portfolio"] == "Q2") & (result.holdings["trade_date"] == D1)]
+    assert first.set_index("permaticker")["target_weight"].to_dict() == {3: 0.5, 4: 0.5}
+    q2 = result.daily[(result.daily["portfolio"] == "Q2") & (result.daily["date"] == D1)]
+    assert q2["cash"].item() == pytest.approx(cash)
+    assert q2["holdings_count"].item() == 1
+    exits = result.events[(result.events["event"] == "exit") & (result.events["portfolio"] == "Q2")]
+    assert exits[["date", "permaticker"]].values.tolist() == [[D1, 3]]
+    check_backtest(result)
+
+
+@pytest.mark.parametrize("reason, cash", [("acquired", 5250), ("bankrupt", 2625)])
+def test_a_held_company_kept_on_its_exit_day_trades_only_its_drift_and_exits_once(reason, cash):
+    flat = [np.nan, 0, 0, 0, 0, 0]
+    returns = {1: flat, 2: flat, 3: [np.nan, 0, 0.1, 0, 0], 4: flat}
+    same = {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0}
+    result = run_backtest(scores((D0, same), (D3, same)), market(returns=returns, exits={3: reason}), FREE)
+
+    trades = result.trades[(result.trades["portfolio"] == "Q2") & (result.trades["trade_date"] == D4)]
+    assert trades.set_index("permaticker")["notional"].to_dict() == pytest.approx({3: -250, 4: 250})
+    exits = result.events[(result.events["event"] == "exit") & (result.events["portfolio"] == "Q2")]
+    assert exits[["date", "permaticker", "value_before"]].values.tolist() == [[D4, 3, pytest.approx(5250)]]
+    q2 = result.daily[(result.daily["portfolio"] == "Q2") & (result.daily["date"] == D4)]
+    assert q2["cash"].item() == pytest.approx(cash)
+    check_backtest(result)
 
 
 def test_a_missing_return_holds_the_value_and_is_listed():

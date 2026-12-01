@@ -7,12 +7,16 @@
 # of trading costs and borrow fees.
 #
 # When you read the results:
+# - The Backtest trades at the close of the Rebalance Date, with no execution lag. The Signal already
+#   waits: a Share Count is used only from its Effective Date, the trading day after its Filing Date,
+#   so every Score was public before the close it trades at. The last section measures what a lag costs.
 # - Cash earns nothing, so Sharpe ratios are measured against a zero risk-free rate.
 # - A bankrupt Exit loses the Bankruptcy Haircut; the events table lists each one a Portfolio held.
 # - There is no Benchmark yet; pass one to `run_backtest` to add excess return and tracking error.
 
 # %%
 import logging
+from dataclasses import replace
 
 import pandas as pd
 
@@ -31,7 +35,7 @@ FREQUENCY = "Q"
 CONFIG = BacktestConfig(
     quantiles=5,
     weighting="equal",
-    execution_lag_days=1,
+    execution_lag_days=0,
     cost_bps=5.0,
     min_cost_usd=1.0,
     min_trade_usd=0.0,
@@ -39,6 +43,7 @@ CONFIG = BacktestConfig(
     bankruptcy_haircut=0.5,
     initial_capital=10_000.0,
 )
+EXECUTION_LAGS = (0, 1, 2, 5, 21)
 SAVE = False
 
 # %% [markdown]
@@ -121,6 +126,20 @@ result.daily.dropna(subset=["turnover"]).pivot(index="date", columns="portfolio"
 # %%
 held = result.events[result.events["event"] != NOT_BOUGHT]
 held.merge(panel[["permaticker", "ticker"]].drop_duplicates("permaticker"), on="permaticker")
+
+# %% [markdown]
+# ## Sensitivity to the execution lag
+#
+# Each row trades the same Scores a set number of trading days after the Rebalance Date. A Signal whose
+# CAGR falls fast as the lag grows decays fast, so a lag of one day matters to it.
+
+# %%
+lagged = []
+for lag in EXECUTION_LAGS:
+    summary = run_backtest(scores, market, replace(CONFIG, execution_lag_days=lag)).summary
+    long_short_rows = summary[summary["portfolio"] == CONFIG.long_short_name].set_index("basis")
+    lagged.append({"execution_lag_days": lag, **long_short_rows["cagr"].add_suffix("_cagr").to_dict()})
+pd.DataFrame(lagged).set_index("execution_lag_days")
 
 # %% [markdown]
 # ## Save
