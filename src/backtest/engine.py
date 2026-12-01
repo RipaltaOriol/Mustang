@@ -1,5 +1,6 @@
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -62,7 +63,7 @@ class BacktestResult:
 def run_backtest(
     scores: pd.DataFrame,
     market: pd.DataFrame,
-    config: BacktestConfig = BacktestConfig(),
+    config: BacktestConfig,
     benchmark: pd.Series | None = None,
     cash_returns: pd.Series | None = None,
 ) -> BacktestResult:
@@ -102,6 +103,27 @@ def run_backtest(
         events=_stack(events),
         summary=summarize(daily_table, config, benchmark),
     )
+
+
+def lag_sensitivity(
+    scores: pd.DataFrame,
+    market: pd.DataFrame,
+    config: BacktestConfig,
+    lags: Iterable[int],
+    benchmark: pd.Series | None = None,
+    cash_returns: pd.Series | None = None,
+) -> pd.DataFrame:
+    """
+    Run the Backtest once per Execution Lag and return the summaries stacked, one row per lag,
+    Portfolio and basis.
+
+    See: docs/adr/0006-every-backtest-states-its-execution-lag.md
+    """
+    summaries = [
+        run_backtest(scores, market, replace(config, execution_lag_days=lag), benchmark, cash_returns).summary
+        for lag in lags
+    ]
+    return pd.concat(summaries, ignore_index=True)
 
 
 def check_backtest(result: BacktestResult) -> None:

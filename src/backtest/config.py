@@ -6,7 +6,7 @@ WEIGHTINGS: tuple[Weighting, ...] = ("equal", "market_cap")
 Basis = Literal["gross", "net"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BacktestConfig:
     """
     The parameters of a Backtest: how Portfolios are formed, when they trade and what trading costs.
@@ -17,9 +17,9 @@ class BacktestConfig:
     See: docs/adr/0005-a-bankrupt-exit-loses-half-its-last-price.md
     """
 
+    execution_lag_days: int
     quantiles: int = 5
     weighting: Weighting = "equal"
-    execution_lag_days: int = 1
     cost_bps: float = 5.0
     min_cost_usd: float = 1.0
     min_trade_usd: float = 0.0

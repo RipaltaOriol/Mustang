@@ -95,7 +95,7 @@ A simulation of how Portfolios built from a Signal would have performed, trading
 _Avoid_: Simulation run, strategy test
 
 **Score**:
-A Signal's value turned so that a higher Score means the Signal expects a higher return. A Backtest reads Scores, never the Signal itself.
+A Signal's value turned so that a higher Score means the Signal expects a higher return, public before the close of the Rebalance Date it is dated. A Backtest reads Scores, never the Signal itself.
 _Avoid_: Alpha, forecast, rank
 
 **Portfolio**:
@@ -111,8 +111,12 @@ A Portfolio that is long one Quantile Portfolio and short another.
 _Avoid_: Spread portfolio, hedge portfolio
 
 **Trade Date**:
-The trading day on which a Portfolio trades to its new holdings: a set number of trading days after the Rebalance Date, at that day's close.
+The trading day on which a Portfolio trades to its new holdings, at that day's close: one Execution Lag after the Rebalance Date.
 _Avoid_: Execution date, fill date
+
+**Execution Lag**:
+The number of trading days from a Rebalance Date to its Trade Date, chosen for each Backtest.
+_Avoid_: Delay, trading lag, signal lag
 
 **Holding Period**:
 The span from one Trade Date to the next, over which a Portfolio's holdings drift with returns.
