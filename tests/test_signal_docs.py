@@ -1,8 +1,4 @@
 import inspect
-import re
-import shutil
-import subprocess
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -16,27 +12,18 @@ from src.signals import (
     pct_shares_issued,
     rebalance_dates,
 )
+from tests.doc_reading import ROOT, build_errors, drift_message, latex_available, misquoted_glossary_terms
+from tests.doc_reading import macro_calls as read_macro_calls
 
-ROOT = Path(__file__).parents[1]
 DOC = ROOT / "docs" / "signals" / "pct-shares-issued.tex"
-GLOSSARY = ROOT / "GLOSSARY.md"
-DRIFT = f"{DOC.relative_to(ROOT)} no longer matches the code: update it, or fix the code if this change was unintended."
+DRIFT = drift_message(DOC)
 EXAMPLE_YEARS = {"Y1": "2001", "Y2": "2002"}
 DATA_INPUTS = {"trading_days", "constituents", "filings", "events"}
 EVENT_COLUMNS = ["date", "permaticker", "ticker", "action", "value", "contra_ticker", "contra_name"]
 
 
 def macro_calls(name, arity):
-    """
-    Return the first `arity` arguments of each `\\name{...}` call in the document.
-    """
-    # Arguments nest braces at most one level deep, so a regex can read them.
-    argument = r"\{((?:[^{}]|\{[^{}]*\})*)\}"
-    pattern = re.compile(re.escape(f"\\{name}") + argument * arity)
-    return [
-        tuple(match.group(i).replace("\\_", "_").strip() for i in range(1, arity + 1))
-        for match in pattern.finditer(DOC.read_text())
-    ]
+    return read_macro_calls(DOC, name, arity)
 
 
 def example_date(text):
@@ -52,15 +39,6 @@ def example_parameter(text):
     return text == "true" if text in ("true", "false") else int(text)
 
 
-def plain_text(text):
-    text = re.sub(r"\\texttt\{([^{}]*)\}", r"\1", text).replace("\\&", "&").replace("~", " ")
-    return " ".join(text.replace("`", "").split())
-
-
-def glossary_definitions():
-    return {term: plain_text(definition) for term, definition in re.findall(r"^\*\*(.+?)\*\*:\n(.+)$", GLOSSARY.read_text(), re.M)}
-
-
 def parameters(function):
     return set(inspect.signature(function).parameters) - DATA_INPUTS
 
@@ -72,10 +50,7 @@ def test_the_parameter_table_lists_each_parameter_of_the_signal():
 
 
 def test_the_terms_quote_the_glossary():
-    glossary = glossary_definitions()
-
-    for term, definition in macro_calls("glossaryterm", 2):
-        assert plain_text(definition) == glossary.get(term), f"{term} no longer quotes GLOSSARY.md: update {DOC.relative_to(ROOT)}."
+    assert misquoted_glossary_terms(DOC) == [], f"These terms no longer quote GLOSSARY.md: update {DOC.relative_to(ROOT)}."
 
 
 def test_the_missing_reasons_are_listed_in_priority_order():
@@ -136,13 +111,6 @@ def test_the_illustrative_example_matches_the_code():
         assert bool(row["corporate_event_in_lookback"]) == (event == "yes"), f"{company} event flag. {DRIFT}"
 
 
-@pytest.mark.skipif(shutil.which("latexmk") is None, reason="TeX is not installed")
+@pytest.mark.skipif(not latex_available(), reason="TeX is not installed")
 def test_the_document_builds(tmp_path):
-    result = subprocess.run(
-        ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error", f"-outdir={tmp_path}", str(DOC)],
-        capture_output=True,
-        text=True,
-        cwd=DOC.parent,
-    )
-
-    assert result.returncode == 0, result.stdout[-3000:]
+    assert build_errors(DOC, tmp_path) is None
