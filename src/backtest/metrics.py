@@ -26,15 +26,24 @@ def t_stat(returns: pd.Series) -> float:
     return float(returns.mean() / (spread / np.sqrt(len(returns)))) if spread > 0 else np.nan
 
 
-def summarize(daily: pd.DataFrame, config: BacktestConfig, benchmark: pd.Series | None) -> pd.DataFrame:
+def sharpe(excess_returns: pd.Series) -> float:
+    spread = excess_returns.std(ddof=1)
+    return float(excess_returns.mean() / spread * np.sqrt(TRADING_DAYS_PER_YEAR)) if spread > 0 else np.nan
+
+
+def summarize(
+    daily: pd.DataFrame, config: BacktestConfig, benchmark: pd.Series | None, risk_free_rate: pd.Series
+) -> pd.DataFrame:
     """
-    Return one row per Portfolio and basis, gross or net, with its performance over the Backtest.
+    Return one row per Portfolio and basis, gross or net, with its performance over the Backtest,
+    the Sharpe ratio and t-statistic measured over the Risk-Free Rate.
     """
     rows = []
     for name, portfolio in daily.groupby("portfolio", sort=False):
         growth = {basis: cagr(portfolio[f"value_{basis}"], portfolio["date"], config.initial_capital) for basis in BASES}
         for basis in BASES:
             returns = portfolio[f"{basis}_return"]
+            excess = returns - risk_free_rate.reindex(portfolio["date"]).to_numpy()
             volatility = returns.std(ddof=1) * np.sqrt(TRADING_DAYS_PER_YEAR)
             row = {
                 "portfolio": name,
@@ -42,9 +51,9 @@ def summarize(daily: pd.DataFrame, config: BacktestConfig, benchmark: pd.Series 
                 "execution_lag_days": config.execution_lag_days,
                 "cagr": growth[basis],
                 "volatility": volatility,
-                "sharpe_zero_risk_free": returns.mean() * TRADING_DAYS_PER_YEAR / volatility if volatility else np.nan,
+                "sharpe": sharpe(excess),
                 "max_drawdown": max_drawdown(portfolio[f"value_{basis}"], config.initial_capital),
-                "t_stat": t_stat(returns) if name == config.long_short_name else np.nan,
+                "t_stat": t_stat(excess) if name == config.long_short_name else np.nan,
                 "average_turnover": portfolio["turnover"].iloc[1:].mean(),
                 "annual_cost_drag": growth["gross"] - growth["net"],
                 "average_holdings": portfolio["holdings_count"].mean(),

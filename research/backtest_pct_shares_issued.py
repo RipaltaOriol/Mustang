@@ -7,7 +7,9 @@
 # of trading costs and borrow fees.
 #
 # When you read the results:
-# - Cash earns nothing, so Sharpe ratios are measured against a zero risk-free rate.
+# - Cash, including the proceeds of shorts, earns the Risk-Free Rate: the Fama-French daily 1-month
+#   T-bill return. Sharpe ratios and the t-statistic are measured over it. Days after the file's
+#   last date earn nothing.
 # - A bankrupt Exit loses the Bankruptcy Haircut; the events table lists each one a Portfolio held.
 # - There is no Benchmark yet; pass one to `run_backtest` to add excess return and tracking error.
 
@@ -17,9 +19,22 @@ import logging
 import pandas as pd
 
 from src.adapters import panel_market_data, pct_shares_issued_scores
-from src.backtest import NOT_BOUGHT, BacktestConfig, check_backtest, run_backtest, write_backtest
+from src.backtest import (
+    NOT_BOUGHT,
+    BacktestConfig,
+    check_backtest,
+    run_backtest,
+    write_backtest,
+)
 from src.panel import PROCESSED_DIR
-from src.signals import check_signal, constituents_on, filing_history, pct_shares_issued, rebalance_dates
+from src.providers import risk_free_rate
+from src.signals import (
+    check_signal,
+    constituents_on,
+    filing_history,
+    pct_shares_issued,
+    rebalance_dates,
+)
 from src.utils.charts import bar_chart, line_chart
 
 logging.basicConfig(format="%(levelname)s %(name)s: %(message)s")
@@ -39,6 +54,7 @@ CONFIG = BacktestConfig(
     bankruptcy_haircut=0.5,
     initial_capital=10_000.0,
 )
+REFRESH_RISK_FREE_RATE = False
 SAVE = False
 
 # %% [markdown]
@@ -67,10 +83,27 @@ market = panel_market_data(panel)
 market
 
 # %% [markdown]
+# ## Risk-Free Rate
+#
+# Set `REFRESH_RISK_FREE_RATE = True` to download the latest file; it is updated monthly, a month or
+# two behind.
+
+# %%
+rf = risk_free_rate(PROCESSED_DIR.parent / "fama_french", refresh=REFRESH_RISK_FREE_RATE)
+pd.Series(
+    {
+        "first_date": rf.index.min().date(),
+        "last_date": rf.index.max().date(),
+        "market_data_last_date": market["date"].max().date(),
+        "annualised_mean": rf.loc[market["date"].min() :].mean() * 252,
+    }
+)
+
+# %% [markdown]
 # ## Backtest
 
 # %%
-result = run_backtest(scores, market, CONFIG)
+result = run_backtest(scores, market, CONFIG, risk_free_rate=rf)
 check_backtest(result)
 result.summary
 

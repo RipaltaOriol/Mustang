@@ -65,7 +65,7 @@ def run_backtest(
     market: pd.DataFrame,
     config: BacktestConfig,
     benchmark: pd.Series | None = None,
-    cash_returns: pd.Series | None = None,
+    risk_free_rate: pd.Series | None = None,
 ) -> BacktestResult:
     """
     Run the Quantile Portfolios and the Long-Short Portfolio of a set of Scores, gross and net of costs.
@@ -80,15 +80,15 @@ def run_backtest(
     rebalances = plan_rebalances(scores, market, market_grid, config)
     if not rebalances:
         raise BacktestInputError("No Rebalance Date has a Trade Date inside the market data.")
-    daily_cash_returns = np.zeros(len(market_grid.days))
-    if cash_returns is not None:
-        daily_cash_returns = cash_returns.reindex(market_grid.days).fillna(0.0).to_numpy()
+    daily_risk_free = np.zeros(len(market_grid.days))
+    if risk_free_rate is not None:
+        daily_risk_free = risk_free_rate.reindex(market_grid.days).fillna(0.0).to_numpy()
 
     gross_config = config.without_costs()
     daily, holdings, trades, events = [], [], [], []
     for name in config.portfolio_names:
-        gross = simulate(name, rebalances, market_grid, gross_config, daily_cash_returns)
-        net = simulate(name, rebalances, market_grid, config, daily_cash_returns)
+        gross = simulate(name, rebalances, market_grid, gross_config, daily_risk_free)
+        net = simulate(name, rebalances, market_grid, config, daily_risk_free)
         daily.append(_daily(gross, net, config.initial_capital))
         holdings.append(net.holdings)
         trades.append(net.trades)
@@ -101,7 +101,7 @@ def run_backtest(
         holdings=_stack(holdings),
         trades=_stack(trades),
         events=_stack(events),
-        summary=summarize(daily_table, config, benchmark),
+        summary=summarize(daily_table, config, benchmark, pd.Series(daily_risk_free, index=market_grid.days)),
     )
 
 
@@ -111,7 +111,7 @@ def lag_sensitivity(
     config: BacktestConfig,
     lags: Iterable[int],
     benchmark: pd.Series | None = None,
-    cash_returns: pd.Series | None = None,
+    risk_free_rate: pd.Series | None = None,
 ) -> pd.DataFrame:
     """
     Run the Backtest once per Execution Lag and return the summaries stacked, one row per lag,
@@ -120,7 +120,7 @@ def lag_sensitivity(
     See: docs/adr/0006-every-backtest-states-its-execution-lag.md
     """
     summaries = [
-        run_backtest(scores, market, replace(config, execution_lag_days=lag), benchmark, cash_returns).summary
+        run_backtest(scores, market, replace(config, execution_lag_days=lag), benchmark, risk_free_rate).summary
         for lag in lags
     ]
     return pd.concat(summaries, ignore_index=True)
