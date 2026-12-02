@@ -4,6 +4,7 @@ from .base import (
     InsufficientHistoryError,
     NotEntitledError,
 )
+from .fama_french import risk_free_rate
 from .sec import SecProvider
 from .sharadar import SharadarProvider
 
@@ -14,4 +15,5 @@ __all__ = [
     "NotEntitledError",
     "SecProvider",
     "SharadarProvider",
+    "risk_free_rate",
 ]
