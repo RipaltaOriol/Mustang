@@ -30,11 +30,11 @@ def simulate(
     rebalances: list[Rebalance],
     market_grid: MarketGrid,
     config: BacktestConfig,
-    cash_returns: np.ndarray,
+    risk_free_rate: np.ndarray,
 ) -> PortfolioRun:
     """
     Hold one Portfolio day by day: trade to its target weights at each Trade Date's close, then let the
-    holdings drift with total returns, Exits and borrow fees until the next.
+    holdings drift with total returns, Exits and borrow fees, and cash with the Risk-Free Rate, until the next.
     """
     by_trade_index = {rebalance.trade_index: rebalance for rebalance in rebalances}
     first = rebalances[0].trade_index
@@ -59,7 +59,7 @@ def simulate(
             for c in np.flatnonzero(held & np.isnan(returns)):
                 events.append(_event(name, day, companies[c], MISSING_RETURN, None, positions[c], positions[c]))
             positions = positions * (1 + np.nan_to_num(returns))
-            cash *= 1 + cash_returns[i]
+            cash *= 1 + risk_free_rate[i]
             # A Company kept in the new holdings is traded from its drifted holding and Exits after the trade.
             cash += _settle_exits(name, i, positions, weights == 0, market_grid, config, events)
             short_value = -positions[positions < 0].sum()

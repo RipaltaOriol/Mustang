@@ -255,11 +255,21 @@ def test_a_benchmark_adds_relative_columns():
     assert {"excess_return", "tracking_error", "information_ratio"} <= set(summary.columns)
 
 
-def test_cash_earns_the_cash_returns_when_given():
-    cash_returns = pd.Series(0.01, index=DAYS)
-    result = run_backtest(SCORES, market(), FREE, cash_returns=cash_returns)
+def test_cash_earns_the_risk_free_rate_when_given():
+    risk_free_rate = pd.Series(0.01, index=DAYS)
+    result = run_backtest(SCORES, market(), FREE, risk_free_rate=risk_free_rate)
 
     assert value_on(result, "Q2", D3) == pytest.approx(5500 * 1.01 + 5000 * 1.1)
+
+
+def test_the_sharpe_ratio_and_t_stat_are_measured_over_the_risk_free_rate():
+    risk_free_rate = pd.Series(0.01, index=DAYS)
+    result = run_backtest(SCORES, market(), FREE, risk_free_rate=risk_free_rate)
+    row = result.summary.query("portfolio == 'Q2-Q1' and basis == 'net'").iloc[0]
+    excess = result.daily.query("portfolio == 'Q2-Q1'")["net_return"] - 0.01
+
+    assert row["sharpe"] == pytest.approx(excess.mean() / excess.std(ddof=1) * np.sqrt(252))
+    assert row["t_stat"] == pytest.approx(excess.mean() / (excess.std(ddof=1) / np.sqrt(len(excess))))
 
 
 def test_max_drawdown_and_cagr():

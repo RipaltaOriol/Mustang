@@ -138,3 +138,7 @@ A Portfolio's return after trading costs and borrow fees.
 **Benchmark**:
 An external return series that a Portfolio's returns are compared against.
 _Avoid_: Index, market
+
+**Risk-Free Rate**:
+The daily return a Portfolio's cash earns, including the proceeds of its shorts, and the return its Sharpe ratio is measured over.
+_Avoid_: Cash return, T-bill rate

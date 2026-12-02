@@ -57,6 +57,7 @@ Capitalised terms follow \texttt{GLOSSARY.md}. The ones this note relies on, quo
   \glossaryterm{Gross Return}{A Portfolio's return before trading costs and borrow fees.}
   \glossaryterm{Net Return}{A Portfolio's return after trading costs and borrow fees.}
   \glossaryterm{Benchmark}{An external return series that a Portfolio's returns are compared against.}
+  \glossaryterm{Risk-Free Rate}{The daily return a Portfolio's cash earns, including the proceeds of its shorts, and the return its Sharpe ratio is measured over.}
 \end{description}
 
 \section{Parameters}
@@ -83,7 +84,7 @@ Symbol & Field & Default & Meaning \\
 \end{center}
 
 \noindent Two optional inputs sit beside the config: a Benchmark series $b_t$ of daily returns,
-and a series of daily cash returns $\rho_t$, taken as $0$ on any day it does not cover.
+and the Risk-Free Rate $\rho_t$, a series of daily returns taken as $0$ on any day it does not cover.
 
 \section{Inputs}
 
@@ -151,7 +152,7 @@ Date; it is skipped with a warning. Figure~\ref{fig:timeline} shows one Holding 
     node[midway,above=6pt] {Holding Period};
   \node[align=center, above] at (0,0.95) {Score public\\before close};
   \node[align=center, below] at (2,-0.75) {trade to $w_{i,t}$\\at the close};
-  \node[align=center, below] at (4.6,-0.75) {each day: returns, cash return,\\Exits, borrow fee};
+  \node[align=center, below] at (4.6,-0.75) {each day: returns, Risk-Free Rate,\\Exits, borrow fee};
   \node[align=center, below] at (8,-0.75) {drifted holdings\\traded to $w_{i,t'}$};
 \end{tikzpicture}
 \caption{One Holding Period. $t'$ is the next Rebalance Date.}
@@ -253,9 +254,9 @@ Column & Value \\
 \metric{execution\_lag\_days}{$\ell$, so a number copied out of a result keeps it.}
 \metric{cagr}{$(V_{\text{end}} / V_0)^{1/Y} - 1$; empty when $Y \le 0$ or $V_{\text{end}} \le 0$.}
 \metric{volatility}{$\sigma = \operatorname{sd}(R_d)\sqrt{252}$, with the sample standard deviation.}
-\metric{sharpe\_zero\_risk\_free}{$252\,\overline{R_d} / \sigma$, taking the risk-free rate as zero.}
+\metric{sharpe}{$\sqrt{252}\,\overline{E_d} / \operatorname{sd}(E_d)$, with $E_d = R_d - \rho_d$ the return over the Risk-Free Rate.}
 \metric{max\_drawdown}{$\min_d \left( V_d / \max_{d' \le d} V_{d'} - 1 \right)$, with $V_0$ at the start of the path.}
-\metric{t\_stat}{$\overline{R_d} / (\operatorname{sd}(R_d)/\sqrt{N})$, for the Long-Short Portfolio only.}
+\metric{t\_stat}{$\overline{E_d} / (\operatorname{sd}(E_d)/\sqrt{N})$, for the Long-Short Portfolio only.}
 \metric{average\_turnover}{The mean Turnover over the Trade Dates after the first, which builds the Portfolio from cash.}
 \metric{annual\_cost\_drag}{The gross \texttt{cagr} less the net \texttt{cagr}, the same on both rows.}
 \metric{average\_holdings}{The mean number of Companies held at the close, from the net run.}
@@ -352,7 +353,8 @@ These hold whatever the parameters, and a reader of a result should know them.
   \item Each Quantile Portfolio is fully invested long. The Long-Short Portfolio is $+1$ long and
     $-1$ short on its value, so its gross exposure is twice its capital, and the proceeds of its
     shorts sit in cash.
-  \item When cash returns are given, all cash earns them, including the proceeds of shorts.
+  \item All cash earns the Risk-Free Rate, including the proceeds of shorts, with no rebate spread;
+    negative cash would pay the same rate.
   \item Trades fill at the Trade Date's close, at the price the return series implies, with no
     market impact beyond the trading cost.
   \item The borrow fee accrues over calendar days, out of 365, at one rate for every Company.
@@ -377,7 +379,7 @@ Synthetic Companies A, B, C and D over one week of trading days, Monday 2021-01-
 \exparam{execution\_lag\_days}{1}, \exparam{quantiles}{2}, \exparam{weighting}{equal},
 \exparam{cost\_bps}{10}, \exparam{min\_cost\_usd}{1}, \exparam{min\_trade\_usd}{0},
 \exparam{borrow\_bps}{365}, \exparam{bankruptcy\_haircut}{0.5} and
-\exparam{initial\_capital}{10000}, with no Benchmark and no cash returns. A borrow rate of
+\exparam{initial\_capital}{10000}, with no Benchmark and no Risk-Free Rate. A borrow rate of
 365 basis points makes the fee one basis point of the short value per calendar day.
 
 \paragraph{Scores on 2021-01-04.}
