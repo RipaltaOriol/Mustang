@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "skills": {
+    "create-verification-skill": {
+      "source": "cursor/plugins",
+      "commit": "ca782ed8b3c2c521cead8e1720d55c3a5dbf2347",
+      "sourceType": "github",
+      "skillPath": "harness/pstack/claude-code/skills/create-verification-skill/SKILL.md",
+      "computedHash": "31c6b5b22baa59f8963c21acef73ff225d557dc76b01465ea41abc870607c9de"
+    },
+    "maintain-verification-skill": {
+      "source": "cursor/plugins",
+      "commit": "ca782ed8b3c2c521cead8e1720d55c3a5dbf2347",
+      "sourceType": "github",
+      "skillPath": "harness/pstack/claude-code/skills/maintain-verification-skill/SKILL.md",
+      "computedHash": "faab042b93816a301022006190fea0bc74f3f0d531c679fcce51c34329f00ce3"
+    }
+  }
+}

@@ -136,9 +136,29 @@ A Portfolio's return before trading costs and borrow fees.
 A Portfolio's return after trading costs and borrow fees.
 
 **Benchmark**:
-An external return series that a Portfolio's returns are compared against.
+A risky return series that a Portfolio's returns are compared against, such as a peer fund or the average Constituent. The Risk-Free Rate is not a Benchmark.
 _Avoid_: Index, market
 
 **Risk-Free Rate**:
 The daily return a Portfolio's cash earns, including the proceeds of its shorts, and the return its Sharpe ratio is measured over.
 _Avoid_: Cash return, T-bill rate
+
+### Performance
+
+**Long Leg**:
+The Quantile Portfolio that a Long-Short Portfolio holds long.
+
+**Short Leg**:
+The Quantile Portfolio that a Long-Short Portfolio holds short.
+
+**Risk Factor**:
+The return of a long-short portfolio, published or built here, that a Portfolio's returns are regressed on to explain where they come from. It is a return series, not a ranking, even when it is built from a Signal.
+_Avoid_: Factor (alone), Signal
+
+**Factor Model**:
+A named set of Risk Factors that a Portfolio's returns are regressed on together, such as the Fama-French three factors.
+_Avoid_: Risk model
+
+**Alpha**:
+The part of a Portfolio's return over the Risk-Free Rate that a Factor Model's Risk Factors do not explain: the intercept of the regression.
+_Avoid_: Excess return, outperformance
